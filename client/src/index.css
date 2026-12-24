@@ -1,0 +1,60 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --surface: #ffffff;
+  --canvas: #f8f9ff;
+  --border: #e5e7eb;
+  --mint: #4add82;
+  --mint-ink: #064e3b;
+  --lavender: #6c63ff;
+  --lavender-soft: #eef2ff;
+  --lavender-tint: #ede9fe;
+  --ink: #0f172a;
+  --ink-muted: #64748b;
+}
+
+.dark {
+  --surface: #131a26;
+  --canvas: #0b0f17;
+  --border: #1e293b;
+  --lavender-soft: rgba(108, 99, 255, 0.16);
+  --lavender-tint: rgba(108, 99, 255, 0.24);
+  --ink: #f1f5f9;
+  --ink-muted: #94a3b8;
+}
+
+@layer utilities {
+  .gpu-accelerated {
+    transform: translateZ(0);
+    will-change: transform, opacity;
+  }
+}
+
+/* Sleek scrollbars for light & dark mode */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(39, 48, 90, 0.16);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(39, 48, 90, 0.3);
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
