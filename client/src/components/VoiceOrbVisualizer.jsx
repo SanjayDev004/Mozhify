@@ -158,6 +158,33 @@ export default function VoiceOrbVisualizer({
     };
   }, [localStream, remoteStream]);
 
+  // Resume suspended AudioContext on call start, Unmute tap, or first mobile user gesture
+  useEffect(() => {
+    const resumeIfSuspended = () => {
+      const ctx = audioRef.current?.audioCtx;
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    };
+
+    if (isActive && !muted) {
+      resumeIfSuspended();
+    }
+
+    const handleGesture = () => {
+      if (!mutedRef.current) {
+        resumeIfSuspended();
+      }
+    };
+
+    window.addEventListener('pointerdown', handleGesture, { passive: true });
+    window.addEventListener('touchstart', handleGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleGesture);
+      window.removeEventListener('touchstart', handleGesture);
+    };
+  }, [isActive, muted, localStream, remoteStream]);
+
   // Fluid canvas render loop
   useEffect(() => {
     const canvas = canvasRef.current;

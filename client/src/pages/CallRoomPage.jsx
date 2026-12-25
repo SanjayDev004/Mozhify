@@ -60,6 +60,7 @@ export default function CallRoomPage() {
   const [aiVoiceMuted, setAiVoiceMuted] = useState(false);
   const [aiSpeaking, setAiSpeaking] = useState(false);
   const [micAvailable, setMicAvailable] = useState(true);
+  const [micReady, setMicReady] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(true);
   const [interimText, setInterimText] = useState('');
   const [reportModalOpen, setReportModalOpen] = useState(false);
@@ -78,6 +79,7 @@ export default function CallRoomPage() {
   const remoteAudioRef = useRef(null);
   const pendingCandidatesRef = useRef([]);
   const recognitionRef = useRef(null);
+  const restartTimerRef = useRef(null);
   const mutedRef = useRef(false);
   const aiVoiceMutedRef = useRef(false);
   const aiSpeakingRef = useRef(false);
@@ -136,7 +138,15 @@ export default function CallRoomPage() {
     return () => clearInterval(timer);
   }, [phase]);
 
+  const clearRecognitionRestartTimer = () => {
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  };
+
   const pauseRecognition = () => {
+    clearRecognitionRestartTimer();
     const recognition = recognitionRef.current;
     if (!recognition) return;
     try {
@@ -148,6 +158,7 @@ export default function CallRoomPage() {
   };
 
   const resumeRecognitionIfEligible = () => {
+    clearRecognitionRestartTimer();
     const recognition = recognitionRef.current;
     if (
       !recognition ||
@@ -165,6 +176,7 @@ export default function CallRoomPage() {
   };
 
   const stopMediaAndWebRTC = () => {
+    clearRecognitionRestartTimer();
     cancelSpeechTts();
     aiSpeakingRef.current = false;
     setAiSpeaking(false);
@@ -188,12 +200,17 @@ export default function CallRoomPage() {
       localStreamRef.current = null;
     }
     setLocalStream(null);
+    setMicReady(false);
   };
 
   const ensureLocalMic = async () => {
-    if (localStreamRef.current) return localStreamRef.current;
+    if (localStreamRef.current) {
+      setMicReady(true);
+      return localStreamRef.current;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setMicAvailable(false);
+      setMicReady(false);
       return null;
     }
     try {
@@ -201,9 +218,11 @@ export default function CallRoomPage() {
       localStreamRef.current = stream;
       setLocalStream(stream);
       setMicAvailable(true);
+      setMicReady(true);
       return stream;
     } catch {
       setMicAvailable(false);
+      setMicReady(false);
       return null;
     }
   };
@@ -499,23 +518,26 @@ export default function CallRoomPage() {
     });
   };
 
-  // Browser Web Speech API (SpeechRecognition) with graceful fallback
+  // Browser Web Speech API (SpeechRecognition) started cleanly after getUserMedia resolves
   useEffect(() => {
-    if (phase !== 'connected') return undefined;
-
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    if (!SpeechRecognition || !micAvailable) {
-      setSpeechSupported(Boolean(SpeechRecognition));
+    if (!SpeechRecognition) {
+      setSpeechSupported(false);
       return undefined;
     }
 
     setSpeechSupported(true);
+
+    if (phase !== 'connected' || !micAvailable || !micReady) {
+      return undefined;
+    }
+
     const recognition = new SpeechRecognition();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = 'en-US';
+    recognition.lang = 'en-IN';
     recognitionRef.current = recognition;
 
     recognition.onresult = (event) => {
@@ -538,23 +560,41 @@ export default function CallRoomPage() {
     };
 
     recognition.onerror = (event) => {
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        setMicAvailable(false);
+      const errCode = event?.error;
+      if (errCode === 'no-speech' || errCode === 'aborted') {
+        return;
       }
+      if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+        console.warn('[SpeechRecognition] Permission denied:', errCode);
+        setMicAvailable(false);
+        return;
+      }
+      console.warn('[SpeechRecognition] Error:', errCode);
     };
 
     recognition.onend = () => {
+      clearRecognitionRestartTimer();
       if (
         phaseRef.current === 'connected' &&
         !mutedRef.current &&
         !aiSpeakingRef.current &&
         recognitionRef.current === recognition
       ) {
-        try {
-          recognition.start();
-        } catch {
-          // Ignore already-started errors
-        }
+        restartTimerRef.current = setTimeout(() => {
+          restartTimerRef.current = null;
+          if (
+            phaseRef.current === 'connected' &&
+            !mutedRef.current &&
+            !aiSpeakingRef.current &&
+            recognitionRef.current === recognition
+          ) {
+            try {
+              recognition.start();
+            } catch {
+              // Ignore already-started errors on mobile browsers
+            }
+          }
+        }, 250);
       }
     };
 
@@ -567,17 +607,22 @@ export default function CallRoomPage() {
     }
 
     return () => {
+      clearRecognitionRestartTimer();
       try {
         recognition.onend = null;
         recognition.stop();
       } catch {
         // Ignore cleanup errors
       }
+      if (recognitionRef.current === recognition) {
+        recognitionRef.current = null;
+      }
     };
-  }, [phase, micAvailable]);
+  }, [phase, micAvailable, micReady]);
 
   const toggleMute = () => {
     const nextMuted = !muted;
+    mutedRef.current = nextMuted;
     setMuted(nextMuted);
 
     if (localStreamRef.current) {
@@ -588,12 +633,8 @@ export default function CallRoomPage() {
 
     if (nextMuted) {
       pauseRecognition();
-    } else if (!aiSpeakingRef.current) {
-      try {
-        recognitionRef.current?.start();
-      } catch {
-        // Ignore recognition state errors
-      }
+    } else {
+      resumeRecognitionIfEligible();
     }
   };
 
@@ -861,9 +902,11 @@ export default function CallRoomPage() {
                   </div>
 
                   {(!speechSupported || !micAvailable) && (
-                    <div className="mt-3 rounded-2xl border border-[#DDD6FE] bg-[#EEF2FF] px-3.5 py-2.5 text-xs font-semibold text-[#6C63FF] dark:border-[#6C63FF]/30 dark:bg-[#6C63FF]/15 dark:text-[#A5B4FC]">
-                      Enable microphone permissions in a Chromium browser for live speech coaching.
-                    </div>
+                    <p className="mt-2.5 text-center text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      {!speechSupported
+                        ? 'Live speech recognition is unsupported in this browser.'
+                        : 'Allow microphone access for live speech coaching.'}
+                    </p>
                   )}
                 </div>
 
